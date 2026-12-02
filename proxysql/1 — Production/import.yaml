@@ -1,0 +1,53 @@
+# zeropsPreprocessor=on
+project:
+  name: proxysql-production
+  # Every service of the project exposes its variables to the `proxysql`
+  # service (and to no other), which is how ProxySQL discovers the database
+  # services and their credentials on start. Other services stay isolated.
+  envIsolation: service@proxysql
+  # Highly-available project balancer and dedicated project infrastructure.
+  corePackage: SERIOUS
+
+services:
+  # Managed MariaDB cluster: three database containers on separate machines
+  # behind Zerops' own database proxies, automatic repair. ProxySQL connects
+  # to the service endpoint (mariadb:3306), so cluster failover stays with
+  # Zerops.
+  - hostname: mariadb
+    type: mariadb:ha@10.6
+    priority: 10
+
+  # Managed PostgreSQL cluster: a primary and two synchronous standbys with
+  # automatic failover. The service routes port 5432 to the current primary
+  # and port 5433 to the replicas; ProxySQL maps its own 5432 and 5433 onto
+  # them.
+  - hostname: postgresql
+    type: postgresql:ha@18
+    profile: oltp-production
+    priority: 10
+
+  # ProxySQL on an Ubuntu runtime, two to four stateless containers. The
+  # `proxysql` hostname resolves to all running containers, and a deploy
+  # starts the new containers before it stops the old ones.
+  - hostname: proxysql
+    type: ubuntu@24.04
+    buildFromGit: https://github.com/zerops-recipe-apps/proxysql-app
+    vault:
+      # Password of the ProxySQL admin users (`radmin`, `rstats` remotely).
+      ADMIN_PASSWORD:
+        value: <@generateRandomString(<32>)>
+        sensitive: true
+      # Server connections each ProxySQL container may open to each backend
+      # endpoint. The databases see up to maxContainers x this value per
+      # endpoint: 4 x 20 against MariaDB's 100 connections, 4 x 40 against
+      # the PostgreSQL primary's 200 at oltp-production's starting size
+      # (see the maintenance guide).
+      MYSQL_BACKEND_MAX_CONNECTIONS: "20"
+      PGSQL_BACKEND_MAX_CONNECTIONS: "40"
+    verticalAutoscaling:
+      # Dedicated cores: a proxy sits on the path of every query, shared CPU
+      # adds latency under neighbours' load.
+      cpuMode: DEDICATED
+      minRam: 0.5
+    minContainers: 2
+    maxContainers: 4

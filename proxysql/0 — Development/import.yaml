@@ -1,0 +1,41 @@
+# zeropsPreprocessor=on
+project:
+  name: proxysql-development
+  # Every service of the project exposes its variables to the `proxysql`
+  # service (and to no other), which is how ProxySQL discovers the database
+  # services and their credentials on start. Other services stay isolated.
+  envIsolation: service@proxysql
+
+services:
+  # Managed MariaDB, single container. ProxySQL serves it on the MySQL
+  # protocol, port 3306. Created before ProxySQL, which reads its version
+  # and credentials on start.
+  - hostname: mariadb
+    type: mariadb:single@10.6
+    priority: 10
+
+  # Managed PostgreSQL, single container. ProxySQL serves it on the
+  # PostgreSQL protocol, port 5432 (and 5433, which leads to the same
+  # primary here, as a single-node service has no read replicas).
+  - hostname: postgresql
+    type: postgresql:single@18
+    profile: oltp-staging
+    priority: 10
+
+  # ProxySQL on an Ubuntu runtime. Applications in the project connect to
+  # proxysql:3306 (MariaDB) and proxysql:5432 (PostgreSQL) with the
+  # databases' own users and passwords (${mariadb_user}, ${postgresql_password}, ...).
+  - hostname: proxysql
+    type: ubuntu@24.04
+    buildFromGit: https://github.com/zerops-recipe-apps/proxysql-app
+    vault:
+      # Password of the ProxySQL admin users (`radmin`, `rstats` remotely).
+      ADMIN_PASSWORD:
+        value: <@generateRandomString(<32>)>
+        sensitive: true
+    verticalAutoscaling:
+      minRam: 0.25
+    # Stateless: every container renders the same configuration from the
+    # environment. One is enough for development.
+    minContainers: 1
+    maxContainers: 1
